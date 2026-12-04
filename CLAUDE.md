@@ -95,8 +95,8 @@ shop.order_items(order_id, tenant_id, product_id, qty, unit_price_cents,
        fk(product_id, tenant_id) -> products(id, tenant_id))
        -- orders and products carry unique(id, tenant_id): no cross-tenant references possible
 private.context_key(key bytea)          -- SELECT only for mcp_rls_helper
-audit.tool_calls(id bigserial, at, user_id, tenant_id, tool, sql_text, verdict, reason,
-       row_count, truncated, duration_ms)   -- INSERT only for mcp_auditor
+audit.tool_calls(id bigserial, at, user_id, tenant_id, tool, sql_text, executed_sql, verdict,
+       reason, row_count, truncated, duration_ms)   -- INSERT only for mcp_auditor
 ```
 
 **Read rule:** row's `tenant_id` = verified context tenant AND verified user is a member of it.
@@ -132,7 +132,7 @@ app/
   auth.py            # JWT verify -> Principal
   context.py         # sign/verify the DB context token (must match db helper)
   db.py              # pools (reader, auditor) + read_only_transaction(principal)
-  validator.py       # pglast-based policy: Verdict(allowed, reason)
+  validator.py       # pglast-based policy: Verdict(allowed, reason, sql) (sql = canonical, ADR 0007)
   executor.py        # validate -> execute bounded -> audit
   audit.py
   server.py          # FastMCP tools + transports

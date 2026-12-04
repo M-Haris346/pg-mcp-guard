@@ -10,6 +10,11 @@ Design:
 - Walk the *whole* tree and deny by default, at every level: node types,
   relations, functions, types and operators each have an allowlist.
   Syntax nobody reviewed is rejected, not silently accepted.
+- Execute what was approved, not what was sent (ADR 0007). An allowed verdict
+  carries `sql`: the approved tree printed back to SQL by pglast, then parsed
+  again and checked to be the same tree. The executor runs that text, so a
+  difference between pglast's parse and the server's parse of the *original*
+  string (comments, quoting, encoding tricks) cannot change what runs.
 
 Not checked here (enforced by the database, ADR 0003): column privileges and
 row-level security.
@@ -23,6 +28,7 @@ from dataclasses import dataclass, field
 
 import pglast
 from pglast import ast, enums
+from pglast.stream import RawStream
 
 # Every reason code validate() can return. Reasons are "code" or "code: detail".
 REASON_CODES = frozenset(
@@ -43,6 +49,7 @@ REASON_CODES = frozenset(
         "operator_not_allowed",
         "syntax_not_allowed",
         "column_not_allowed",
+        "canonicalization_failed",
     }
 )
 
@@ -235,6 +242,11 @@ DEFAULT_POLICY = Policy()
 class Verdict:
     allowed: bool
     reason: str | None = None  # None when allowed
+    # The SQL to execute: the approved tree, printed by pglast (ADR 0007). Set
+    # by validate() on every allowed verdict, None on rejections. A test stub
+    # that switches the validator off returns None here, and the executor then
+    # runs the original text: that is the "validator off" path tests/db uses.
+    sql: str | None = None
 
 
 class _Rejected(Exception):
@@ -261,8 +273,7 @@ def validate(sql: str, policy: Policy = DEFAULT_POLICY) -> Verdict:
 
     def run() -> None:
         try:
-            _check(sql, policy)
-            result.append(Verdict(allowed=True))
+            result.append(Verdict(allowed=True, sql=_check(sql, policy)))
         except _Rejected as rejected:
             result.append(Verdict(allowed=False, reason=rejected.reason))
         except BaseException as exc:  # re-raised in the caller's thread below
@@ -282,7 +293,8 @@ def validate(sql: str, policy: Policy = DEFAULT_POLICY) -> Verdict:
     return result[0]
 
 
-def _check(sql: str, policy: Policy) -> None:
+def _check(sql: str, policy: Policy) -> str:
+    """Raise _Rejected, or return the canonical SQL of the approved statement."""
     if not sql.strip():
         raise _Rejected("empty_query")
     if len(sql) > policy.max_sql_chars:
@@ -314,6 +326,29 @@ def _check(sql: str, policy: Policy) -> None:
         _Walker(policy).select(stmt, frozenset(), 0)
     except RecursionError:
         raise _Rejected("query_too_complex") from None
+
+    return canonical_sql(stmt)
+
+
+def canonical_sql(stmt: ast.SelectStmt) -> str:
+    """Print the approved tree back to SQL, and prove the text means that tree.
+
+    pglast prints the tree it validated (comments gone, identifiers and string
+    literals re-quoted in one standard form). The printed text is then parsed
+    again; it must be exactly one statement whose tree equals the approved one
+    (pglast's node equality ignores source positions). Any printer error or
+    mismatch rejects the query: fail closed rather than run text nobody checked.
+    """
+    try:
+        text = RawStream()(stmt)
+        reparsed = pglast.parse_sql(text)
+    except RecursionError:
+        raise _Rejected("query_too_complex") from None
+    except Exception:  # printer or parser failure on our own output
+        raise _Rejected("canonicalization_failed") from None
+    if len(reparsed) != 1 or reparsed[0].stmt != stmt:
+        raise _Rejected("canonicalization_failed")
+    return str(text)
 
 
 def _statement_name(stmt: ast.Node | None) -> str:

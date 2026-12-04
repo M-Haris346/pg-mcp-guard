@@ -16,8 +16,9 @@ Verdict = Literal["allowed", "rejected", "error"]
 
 INSERT_SQL = (
     "INSERT INTO audit.tool_calls"
-    " (user_id, tenant_id, tool, sql_text, verdict, reason, row_count, truncated, duration_ms)"
-    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)"
+    " (user_id, tenant_id, tool, sql_text, executed_sql, verdict, reason, row_count,"
+    " truncated, duration_ms)"
+    " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
 )
 
 
@@ -31,6 +32,9 @@ class AuditRecord:
     row_count: int | None
     truncated: bool | None
     duration_ms: int
+    # What the reader connection was actually sent (ADR 0007): the canonical
+    # SQL for allowed run_query calls, None when nothing was executed.
+    executed_sql: str | None = None
 
 
 async def write_audit(pool: Pool, record: AuditRecord, *, acquire_timeout_s: float) -> None:
@@ -42,6 +46,7 @@ async def write_audit(pool: Pool, record: AuditRecord, *, acquire_timeout_s: flo
                 record.principal.tenant_id,
                 record.tool,
                 record.sql_text,
+                record.executed_sql,
                 record.verdict,
                 record.reason,
                 record.row_count,

@@ -75,8 +75,8 @@ async def test_audit_never_holds_result_data_or_the_token(
         " WHERE table_schema = 'audit' AND table_name = 'tool_calls'"
     ).fetchall()
     assert {c for (c,) in columns} == {
-        "id", "at", "user_id", "tenant_id", "tool", "sql_text", "verdict", "reason",
-        "row_count", "truncated", "duration_ms",
+        "id", "at", "user_id", "tenant_id", "tool", "sql_text", "executed_sql", "verdict",
+        "reason", "row_count", "truncated", "duration_ms",
     }  # fmt: skip
 
 

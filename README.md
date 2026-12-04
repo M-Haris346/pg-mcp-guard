@@ -28,7 +28,7 @@ own.
 flowchart TD
     C["MCP client (the model)"] -->|"stdio, or HTTP with a bearer JWT per request"| T["Transport and auth<br/>principal from a verified token, never from tool arguments"]
     T --> G["ToolCallGuard<br/>token expiry, strict arguments, audited refusals"]
-    G --> V["Validator (pglast, Postgres's own parser)<br/>one SELECT, deny-by-default allowlists"]
+    G --> V["Validator (pglast, Postgres's own parser)<br/>one SELECT, deny-by-default allowlists<br/>returns canonical SQL"]
     V --> E["Executor<br/>READ ONLY transaction, signed context, SET LOCAL limits,<br/>deadline and cancel, bounded fetch"]
     E -->|"as mcp_reader"| P[("Postgres<br/>least-privilege role, column grants, forced RLS,<br/>revoked functions, role limits")]
     E -->|"as mcp_auditor, fail closed"| A[("audit.tool_calls")]
@@ -66,7 +66,7 @@ sequenceDiagram
 | **Postgres role and grants** | writes, DDL, catalog and audit reads, `email` / `phone`, large objects, cancelling other sessions, changing any setting (`set_config` revoked) | [tests/db/test_grants.py](tests/db/test_grants.py), [tests/db/test_set_config.py](tests/db/test_set_config.py) (validator off) |
 | **Row-level security + signed context** | another tenant's rows; forged, tampered or expired contexts; non-members | [tests/db/test_rls.py](tests/db/test_rls.py) (validator off) |
 | **Role limits** | long queries, lock waits, huge spilling sorts, connection floods | [tests/db/test_limits.py](tests/db/test_limits.py) (validator off) |
-| **Validator** | anything but one `SELECT`; functions, relations, types and operators off the allowlists, wherever they hide | [tests/validator/](tests/validator/) (adversarial corpus) |
+| **Validator** | anything but one `SELECT`; functions, relations, types and operators off the allowlists, wherever they hide; a gap between the approved statement and the executed one (canonical SQL, [ADR 0007](docs/decisions/0007-execute-canonical-sql.md)) | [tests/validator/](tests/validator/) (adversarial corpus), [tests/db/test_canonical_differential.py](tests/db/test_canonical_differential.py) |
 | **Executor** | multi-statement strings, unbounded results, queries past the deadline, state left for the next caller, unaudited calls | [tests/executor/](tests/executor/) (many with the validator off) |
 | **Transport and auth** | identity from tool arguments, bad or expired tokens, session-id reuse, DNS rebinding, oversized bodies, tokens in logs | [tests/mcp/](tests/mcp/), [tests/http/](tests/http/) |
 
@@ -123,6 +123,12 @@ Design decisions are recorded in [docs/decisions/](docs/decisions/README.md).
   - an append-only audit table.
 - **Validator** ([ADR 0003](docs/decisions/0003-validator-pglast.md)): pglast at Postgres 18.6,
   deny by default, adversarial corpus. Every allowed query is also run against the real database.
+- **Execute what was approved** ([ADR 0007](docs/decisions/0007-execute-canonical-sql.md)):
+  - the executor runs the validator's canonical SQL (the approved tree printed by pglast,
+    round-trip checked), not the text the model sent;
+  - a differential test runs every allowed query both ways on Postgres 18.6 and requires the same
+    result;
+  - the audit row records both the text sent and the text executed.
 - **Executor** ([ADR 0004](docs/decisions/0004-executor.md)):
   - read-only transaction;
   - server-side cursor over the extended protocol;

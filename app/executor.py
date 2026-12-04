@@ -2,7 +2,9 @@
 
 run_query(principal, sql):
 1. Validate off the event loop (asyncio.to_thread). Rejected SQL never touches
-   a reader connection.
+   a reader connection. Allowed SQL is executed as the validator's canonical
+   text (Verdict.sql, ADR 0007), not as the string the model sent, and the
+   audit row records both.
 2. On a pooled mcp_reader connection: BEGIN READ ONLY, signed context and
    limits as transaction-local settings (bind parameters), a server-side cursor
    (DECLARE is always sent with the extended protocol, which refuses more than
@@ -121,8 +123,13 @@ class Executor:
         """Validate, execute, audit. Never raises, except CancelledError when the
         caller cancels (MCP notifications/cancelled, HTTP disconnect); even then
         the call is audited first, with reason "cancelled"."""
+        executed: list[str] = []  # filled with the text sent to the reader, if any
         return await self._audited(
-            principal, "run_query", sql, lambda: self._check_and_execute(principal, sql)
+            principal,
+            "run_query",
+            sql,
+            lambda: self._check_and_execute(principal, sql, executed),
+            executed=executed,
         )
 
     async def list_tables(self, principal: Principal) -> CatalogResult | ToolError:
@@ -174,6 +181,7 @@ class Executor:
         tool: Tool,
         text: str | None,
         work: Callable[[], Awaitable[tuple[Outcome | ToolError, Verdict]]],
+        executed: Sequence[str] = (),
     ) -> Outcome | ToolError:
         """Run work(), then audit it (also when cancelled), failing closed."""
         started = time.monotonic()
@@ -192,6 +200,7 @@ class Executor:
             principal=principal,
             tool=tool,
             sql_text=None if text is None else audit_sql_text(text),
+            executed_sql=audit_sql_text(executed[0]) if executed else None,
             verdict=verdict,
             reason=reason,
             row_count=row_count,
@@ -208,7 +217,7 @@ class Executor:
         return outcome
 
     async def _check_and_execute(
-        self, principal: Principal, sql: str
+        self, principal: Principal, sql: str, executed: list[str]
     ) -> tuple[QueryResult | ToolError, Verdict]:
         try:
             check = await asyncio.to_thread(self.validator, sql)
@@ -218,7 +227,12 @@ class Executor:
 
         if not check.allowed:
             return ToolError(check.reason or "rejected"), "rejected"
-        return _verdict(await self._with_reader(lambda conn: self._query(conn, principal, sql)))
+        # Run what was approved, not what was sent (ADR 0007). check.sql is None
+        # only for a validator-off test stub; then the raw text goes to the
+        # database on purpose, to show what the database does on its own.
+        to_run = sql if check.sql is None else check.sql
+        executed.append(to_run)
+        return _verdict(await self._with_reader(lambda conn: self._query(conn, principal, to_run)))
 
     async def _audit(self, record: AuditRecord) -> tuple[bool, asyncio.CancelledError | None]:
         """Write the audit row even if the caller cancels us meanwhile.
@@ -352,8 +366,8 @@ class Executor:
     async def _query(self, conn: Conn, principal: Principal, sql: str) -> QueryResult:
         async with read_only_transaction(conn, principal, self.context_key, self.limits):
             async with conn.cursor(name=CURSOR_NAME) as cursor:
-                # Validated above (or deliberately not, in validator-off tests).
-                # DECLARE is always sent with the extended protocol.
+                # The validator's canonical text (or, in validator-off tests,
+                # the raw text). DECLARE is always sent with the extended protocol.
                 await cursor.execute(sql)
                 columns = [col.name for col in cursor.description or ()]
                 return await self._fetch(cursor, columns)
