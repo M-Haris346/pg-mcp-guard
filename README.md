@@ -3,11 +3,9 @@
 [![CI](https://github.com/M-Haris346/pg-mcp-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/M-Haris346/pg-mcp-guard/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-
 **Demo video:** the real server driven by a real MCP client: RLS, column grants, the `COMMIT; DROP` attack, a prompt-injection row and the audit log.
 
 [![Watch the demo](https://img.youtube.com/vi/3TNNtByp2D8/hqdefault.jpg)](https://youtu.be/3TNNtByp2D8)
-
 
 An MCP server that lets an LLM agent run read-only SQL against PostgreSQL, where safety is enforced
 by the database first and by a SQL validator second, never by the prompt. The tests prove that a
@@ -146,11 +144,12 @@ Design decisions are recorded in [docs/decisions/](docs/decisions/README.md).
   - bearer token on every request through the SDK's auth path, audited 401s;
   - isolation of principals in one process;
   - loopback by default, DNS-rebinding protection, body and session limits.
-- **Demo and setup:** `scripts/demo.py` (checked in CI), `scripts/dev_setup.py`.
+- **Demo and setup:** `scripts/demo.py` (checked in CI), `scripts/dev_setup.py`, and a
+  [recorded demo](https://youtu.be/3TNNtByp2D8) of the real server driven by a real MCP client
+  ([shot list](docs/demo-video.md)).
 
 ## Planned
 
-- Record the demo video ([shot list](docs/demo-video.md)).
 - An asymmetric token verifier (OIDC / JWKS) as an alternative to the HS256 shared secret.
 
 ## Limitations
